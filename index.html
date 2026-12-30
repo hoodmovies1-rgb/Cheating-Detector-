@@ -27,7 +27,7 @@ import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@m
 
 const $ = id => document.getElementById(id);
 const video = $("cam");
-let detector, audio, base = null, awaySince = 0, counted = false, strikes = 0, lockUntil = 0;
+let detector, audio, base = null, awaySince = 0, counted = false, strikes = 0, lockUntil = 0, closedSince = 0;
 const LOCK_MS = 10 * 60 * 1000;
 
 // Saved so that refreshing the page doesn't end the lockout
@@ -69,21 +69,21 @@ function check({ faceLandmarks: faces, faceBlendshapes }) {
   if (faces.length === 0) return "NO FACE";
   if (faces.length > 1) return "TWO PEOPLE";
   const score = name => faceBlendshapes[0].categories.find(c => c.categoryName === name).score;
-  if (score("eyeBlinkLeft") > 0.6 && score("eyeBlinkRight") > 0.6) return "EYES CLOSED";
+  if (score("eyeBlinkLeft") > 0.35 || score("eyeBlinkRight") > 0.35) return "BLINK";
   const p = faces[0];
   const side = (p[1].x - p[33].x) / (p[263].x - p[33].x);
   const height = (p[1].y - p[10].y) / (p[152].y - p[10].y);
   const eyes = gaze(faceBlendshapes[0].categories);
   base ??= { side, height, eyes };
   const dx = side - base.side, dy = height - base.height;
-  if (dx < -0.07) return "LOOKING RIGHT";
-  if (dx > 0.07) return "LOOKING LEFT";
-  if (dy > 0.05) return "LOOKING DOWN";
-  if (dy < -0.05) return "LOOKING UP";
+  if (dx < -0.1) return "LOOKING RIGHT";
+  if (dx > 0.1) return "LOOKING LEFT";
+  if (dy > 0.07) return "LOOKING DOWN";
+  if (dy < -0.07) return "LOOKING UP";
   const ex = eyes.x - base.eyes.x, ey = eyes.y - base.eyes.y;
-  if (Math.abs(ex) > 0.2) return "EYES LOOKING SIDEWAYS";
-  if (ey > 0.2) return "EYES LOOKING DOWN";
-  if (ey < -0.15) return "EYES LOOKING UP";
+  if (Math.abs(ex) > 0.3) return "EYES LOOKING SIDEWAYS";
+  if (ey > 0.35) return "EYES LOOKING DOWN";
+  if (ey < -0.25) return "EYES LOOKING UP";
   return null;
 }
 
@@ -103,10 +103,21 @@ function loop() {
     save();
   }
   const now = performance.now();
-  const problem = check(detector.detectForVideo(video, now));
+  let problem = check(detector.detectForVideo(video, now));
+  if (problem === "BLINK") {
+    closedSince ||= now;
+    // Ignore blinks; only flag eyes that stay shut
+    if (now - closedSince < 2000) {
+      requestAnimationFrame(loop);
+      return;
+    }
+    problem = "EYES CLOSED";
+  } else {
+    closedSince = 0;
+  }
   if (problem) {
     awaySince ||= now;
-    if (!counted && now - awaySince > 700) {
+    if (!counted && now - awaySince > 1000) {
       counted = true;
       strikes++;
       if (strikes >= 3) lockUntil = Date.now() + LOCK_MS;
