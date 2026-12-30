@@ -14,34 +14,60 @@ index.html
 </style>
 </head>
 <body>
+<div id="setup" hidden>
+  <h2>Set up your exam</h2>
+  <p>Paste your Google Form responder link (the long docs.google.com one).</p>
+  <input id="formLink" style="width:90%;font-size:16px;padding:10px">
+  <button id="make">Make my exam link</button>
+  <p id="result" style="word-break:break-all;padding:0 12px"></p>
+</div>
+<div id="app" hidden>
 <div id="status">Tap Start</div>
 <div>Your camera is monitoring you during this exam.</div>
 <video id="cam" autoplay playsinline muted></video>
 <div>Strikes: <span id="count">0</span> of 3</div>
 <button id="start">Start</button>
 <button id="recal">Recalibrate</button>
-<iframe id="exam" title="Exam" src="https://docs.google.com/forms/d/e/1FAIpQLScmGyOeftrnPst_J5Vm5UmpxNfw53HRtHGy0ZvaCnOemG1hJg/viewform?embedded=true"></iframe>
+<iframe id="exam" title="Exam"></iframe>
+</div>
 
 <script type="module">
 import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const $ = id => document.getElementById(id);
 const video = $("cam");
+
+// Each exam link carries its own form: ?form=FORM_ID
+const formId = new URLSearchParams(location.search).get("form");
+const hasForm = /^[\w-]+$/.test(formId || "");
+$(hasForm ? "app" : "setup").hidden = false;
+if (hasForm) $("exam").src = `https://docs.google.com/forms/d/e/${formId}/viewform?embedded=true`;
+
+$("make").onclick = () => {
+  const match = $("formLink").value.match(/docs\.google\.com\/forms\/d\/e\/([\w-]+)\/viewform/);
+  if (!match) {
+    $("result").textContent = "That isn't a long Google Form responder link.";
+    return;
+  }
+  const link = `${location.origin}${location.pathname}?form=${match[1]}`;
+  $("result").textContent = "Send this to your students: " + link;
+  navigator.clipboard?.writeText(link).catch(() => {});
+};
 let detector, audio, base = null, awaySince = 0, counted = false, strikes = 0, lockUntil = 0, closedSince = 0;
 const LOCK_MS = 10 * 60 * 1000;
 
 // Saved so that refreshing the page doesn't end the lockout
 try {
-  strikes = Number(localStorage.getItem("strikes")) || 0;
-  lockUntil = Number(localStorage.getItem("lockUntil")) || 0;
+  strikes = Number(localStorage.getItem("strikes-" + formId)) || 0;
+  lockUntil = Number(localStorage.getItem("lockUntil-" + formId)) || 0;
 } catch {}
 $("count").textContent = strikes;
 
 function save() {
   $("count").textContent = strikes;
   try {
-    localStorage.setItem("strikes", strikes);
-    localStorage.setItem("lockUntil", lockUntil);
+    localStorage.setItem("strikes-" + formId, strikes);
+    localStorage.setItem("lockUntil-" + formId, lockUntil);
   } catch {}
 }
 
