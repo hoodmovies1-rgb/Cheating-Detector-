@@ -1,4 +1,4 @@
-index.html
+index.hmtl
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -53,18 +53,36 @@ function beep() {
   navigator.vibrate?.(300);
 }
 
-function check(faces) {
+const say = text => speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+
+// Which way the eyeballs point, from MediaPipe's eye scores
+function gaze(categories) {
+  const v = Object.fromEntries(categories.map(c => [c.categoryName, c.score]));
+  return {
+    x: (v.eyeLookOutRight + v.eyeLookInLeft - v.eyeLookInRight - v.eyeLookOutLeft) / 2,
+    y: (v.eyeLookDownLeft + v.eyeLookDownRight - v.eyeLookUpLeft - v.eyeLookUpRight) / 2
+  };
+}
+
+function check({ faceLandmarks: faces, faceBlendshapes }) {
   if (faces.length === 0) return "NO FACE";
   if (faces.length > 1) return "TWO PEOPLE";
+  const score = name => faceBlendshapes[0].categories.find(c => c.categoryName === name).score;
+  if (score("eyeBlinkLeft") > 0.6 && score("eyeBlinkRight") > 0.6) return "EYES CLOSED";
   const p = faces[0];
   const side = (p[1].x - p[33].x) / (p[263].x - p[33].x);
   const height = (p[1].y - p[10].y) / (p[152].y - p[10].y);
-  base ??= { side, height };
+  const eyes = gaze(faceBlendshapes[0].categories);
+  base ??= { side, height, eyes };
   const dx = side - base.side, dy = height - base.height;
-  if (dx < -0.12) return "LOOKING RIGHT";
-  if (dx > 0.12) return "LOOKING LEFT";
-  if (dy > 0.08) return "LOOKING DOWN";
-  if (dy < -0.07) return "LOOKING UP";
+  if (dx < -0.07) return "LOOKING RIGHT";
+  if (dx > 0.07) return "LOOKING LEFT";
+  if (dy > 0.05) return "LOOKING DOWN";
+  if (dy < -0.05) return "LOOKING UP";
+  const ex = eyes.x - base.eyes.x, ey = eyes.y - base.eyes.y;
+  if (Math.abs(ex) > 0.2) return "EYES LOOKING SIDEWAYS";
+  if (ey > 0.2) return "EYES LOOKING DOWN";
+  if (ey < -0.15) return "EYES LOOKING UP";
   return null;
 }
 
@@ -84,7 +102,7 @@ function loop() {
     save();
   }
   const now = performance.now();
-  const problem = check(detector.detectForVideo(video, now).faceLandmarks);
+  const problem = check(detector.detectForVideo(video, now));
   if (problem) {
     awaySince ||= now;
     if (!counted && now - awaySince > 700) {
@@ -93,13 +111,19 @@ function loop() {
       if (strikes >= 3) lockUntil = Date.now() + LOCK_MS;
       save();
       beep();
+      if (strikes >= 3) {
+        say("You are being logged out.");
+        say("Cheating isn't good. Learn.");
+      } else {
+        say(`Stop cheating. Warning ${strikes}.`);
+      }
     }
   } else {
     awaySince = 0;
     counted = false;
   }
-  $("status").textContent = counted ? `WARNING ${strikes}: ${problem}` : "OK";
-  video.style.borderColor = counted ? "red" : "#0c0";
+  $("status").textContent = counted ? `WARNING ${strikes}: ${problem}` : problem ? "LOOK AT THE SCREEN" : "OK";
+  video.style.borderColor = counted ? "red" : problem ? "orange" : "#0c0";
   requestAnimationFrame(loop);
 }
 
@@ -108,13 +132,15 @@ $("start").onclick = async () => {
   $("status").textContent = "Loading...";
   try {
     audio = new AudioContext();
+    say("Exam monitoring started.");
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
     await video.play();
     const files = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
     detector = await FaceLandmarker.createFromOptions(files, {
       baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
       runningMode: "VIDEO",
-      numFaces: 2
+      numFaces: 2,
+      outputFaceBlendshapes: true
     });
     if (!lockUntil) $("exam").style.visibility = "visible";
     loop();
